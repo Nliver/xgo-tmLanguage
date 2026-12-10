@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "TextMate grammar for the XGo programming language",
-  "license": "Apache-2.0 AND MIT",
+  "license": "Apache-2.0",
   "scripts": {
     "test": "node --test tests/grammar.test.cjs",
     "test:examples": "node --test tests/examples.test.cjs"
