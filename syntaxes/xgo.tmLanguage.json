@@ -27,6 +27,16 @@
 	"repository": {
 		"expressions": {
 			"patterns": [
+				{ "include": "#expression_syntax" },
+				{ "include": "#identifier" }
+			]
+		},
+		"identifier": {
+			"match": "[\\p{L}_][\\p{L}\\p{Nd}_]*",
+			"name": "meta.identifier.xgo"
+		},
+		"expression_syntax": {
+			"patterns": [
 				{
 					"include": "#comments"
 				},
@@ -272,6 +282,32 @@
 				},
 				{
 					"include": "#numeric_literals"
+				},
+				{
+					"comment": "A type assertion gives a named type an unambiguous context. Nested brackets still handle array lengths as expressions.",
+					"begin": "(\\.)[ \\t]*(\\()",
+					"beginCaptures": {
+						"1": { "name": "punctuation.other.period.xgo" },
+						"2": { "name": "punctuation.definition.begin.bracket.round.xgo" }
+					},
+					"end": "\\)",
+					"endCaptures": {
+						"0": { "name": "punctuation.definition.end.bracket.round.xgo" }
+					},
+					"patterns": [
+						{
+							"begin": "([\\p{L}_][\\p{L}\\p{Nd}_]*)[ \\t]*(\\.)",
+							"beginCaptures": {
+								"1": { "name": "entity.name.package.xgo" },
+								"2": { "name": "punctuation.other.period.xgo" }
+							},
+							"end": "[\\p{L}_][\\p{L}\\p{Nd}_]*|(?=\\))",
+							"endCaptures": { "0": { "name": "entity.name.type.xgo" } },
+							"patterns": [{ "include": "#comments" }]
+						},
+						{ "include": "#expression_syntax" },
+						{ "match": "[\\p{L}_][\\p{L}\\p{Nd}_]*", "name": "entity.name.type.xgo" }
+					]
 				},
 				{
 					"include": "#brackets"
@@ -668,7 +704,8 @@
 					}
 				},
 				{
-					"match": "(\\w+(?:,\\s*\\w+)*)(\\s+(\\[(\\d*|\\.\\.\\.)\\])*\\*?(<-)?\\w+(?:\\.\\w+)?\\s*[^=].*)",
+					"comment": "The name list ends before the type. XGo static declarations can qualify a member with its type name.",
+					"match": "(?:\\G|^|(?<=[(;]))[ \\t]*(?<names>(?<name>[\\p{L}\\p{Nd}_]+(?:[ \\t]*\\.[ \\t]*[\\p{L}\\p{Nd}_]+)?)(?:[ \\t]*,[ \\t]*\\g<name>)*)",
 					"captures": {
 						"1": {
 							"patterns": [
@@ -677,18 +714,15 @@
 									"name": "invalid.illegal.identifier.xgo"
 								},
 								{
-									"match": "\\w+",
+									"match": "[\\p{L}_][\\p{L}\\p{Nd}_]*(?=[ \\t]*\\.)",
+									"name": "entity.name.type.xgo"
+								},
+								{
+									"match": "[\\p{L}_][\\p{L}\\p{Nd}_]*",
 									"name": "variable.other.declaration.xgo"
 								},
 								{
 									"include": "#delimiters"
-								}
-							]
-						},
-						"2": {
-							"patterns": [
-								{
-									"include": "$self"
 								}
 							]
 						}
@@ -709,11 +743,12 @@
 					},
 					"patterns": [
 						{
-							"include": "#expressions"
+							"include": "#expression_syntax"
 						},
 						{
 							"include": "#variables"
-						}
+						},
+						{ "include": "#identifier" }
 					]
 				}
 			]
@@ -1133,7 +1168,7 @@
 					"contentName": "meta.embedded.inline.xgo",
 					"patterns": [
 						{
-							"include": "#expressions"
+							"include": "#expression_syntax"
 						},
 						{
 							"match": "[\\p{L}_][\\p{L}\\p{Nd}_]*",
@@ -1246,7 +1281,7 @@
 					},
 					"patterns": [
 						{
-							"include": "#expressions"
+							"include": "#struct_fields"
 						}
 					]
 				},
@@ -1272,15 +1307,43 @@
 							"name": "keyword.operator.type-union.xgo"
 						},
 						{
+							"include": "#interface_method"
+						},
+						{
 							"include": "#expressions"
 						}
 					]
 				}
 			]
 		},
+		"struct_fields": {
+			"patterns": [
+				{
+					"include": "#comments"
+				},
+				{
+					"match": "[\\p{L}_][\\p{L}\\p{Nd}_]*+(?=(?:[ \\t]|/\\*(?:[^*]|\\*(?!/))*\\*/)*,)",
+					"name": "variable.other.property.xgo"
+				},
+				{
+					"comment": "A bracketed suffix alone can instantiate an embedded type. An array field also has an element type after the closing bracket.",
+					"begin": "(?x) (?! (?:chan|func|interface|map|struct)\\b ) (?<field>[\\p{L}_][\\p{L}\\p{Nd}_]*+) (?= (?<gap>(?:[\\x20\\t]|/\\*(?:[^*]|\\*(?!/))*\\*/)*) (?: [\\p{L}_*(] | <- | (?<square> \\[ (?: [^\\[\\]\"'`/]++ | \"(?:\\\\.|[^\"\\\\])*\" | '(?:\\\\.|[^'\\\\])*' | `[^`]*` | /\\*(?:[^*]|\\*(?!/))*\\*/ | /(?!\\*) | \\g<square> )* \\] ) \\g<gap> [\\p{L}_*(\\[<] ) ) | (?=[*\\p{L}_])",
+					"beginCaptures": {
+						"1": { "name": "variable.other.property.xgo" }
+					},
+					"end": "(?=[;}]|$|/\\*(?!.*?\\*/))",
+					"patterns": [
+						{ "include": "#expressions" }
+					]
+				},
+				{
+					"include": "#expressions"
+				}
+			]
+		},
 		"function_declaration": {
 			"comment": "The signature owns type and value parameters, including optional XGo parameters.",
-			"begin": "\\b(func)\\b(?:[ \\t]+(?:(\\([^()\\n]*\\))[ \\t]*)?([\\p{L}_][\\p{L}\\p{Nd}_]*))?(?=[ \\t]*[\\[(])",
+			"begin": "(?x) \\b(func)\\b [\\t\\x20]* (?: (\\([^()\\n]*\\)) [\\t\\x20]* (?=(?:[\\p{L}_][\\p{L}\\p{Nd}_]*|[+*/%&|^<>=!\\-]+)[\\t\\x20]*\\() | ([\\p{L}_][\\p{L}\\p{Nd}_]*) (\\.) )? (?: (?! (?:chan|func|interface|map|struct)\\b ) ([\\p{L}_][\\p{L}\\p{Nd}_]*) | ([+*/%&|^<>=!\\-]+) )? (?=[\\t\\x20]*[\\[(])",
 			"beginCaptures": {
 				"1": {
 					"name": "keyword.function.xgo"
@@ -1288,22 +1351,23 @@
 				"2": {
 					"patterns": [
 						{
-							"include": "#brackets"
-						},
-						{
-							"include": "#operators"
+							"include": "#signature_lists"
 						}
 					]
 				},
 				"3": {
+					"name": "entity.name.type.xgo"
+				},
+				"4": {
+					"name": "punctuation.other.period.xgo"
+				},
+				"5": {
+					"name": "entity.name.function.xgo"
+				},
+				"6": {
 					"patterns": [
 						{
-							"match": "\\d\\w*",
-							"name": "invalid.illegal.identifier.xgo"
-						},
-						{
-							"match": "\\w+",
-							"name": "entity.name.function.xgo"
+							"include": "#operators"
 						}
 					]
 				}
@@ -1325,6 +1389,9 @@
 					},
 					"patterns": [
 						{
+							"include": "#parameter_names"
+						},
+						{
 							"match": "\\|(?![|=])",
 							"name": "keyword.operator.type-union.xgo"
 						},
@@ -1334,12 +1401,51 @@
 					]
 				},
 				{
+					"include": "#signature_lists"
+				}
+			]
+		},
+		"interface_method": {
+			"begin": "(?:^|(?<=[{;]))[ \\t]*(?!func\\b)([\\p{L}_][\\p{L}\\p{Nd}_]*)(?=[ \\t]*\\()",
+			"beginCaptures": {
+				"1": {
+					"name": "entity.name.function.xgo"
+				}
+			},
+			"end": "(?<=\\))",
+			"patterns": [
+				{
+					"include": "#signature_lists"
+				}
+			]
+		},
+		"signature_lists": {
+			"comment": "The first list may consume the opening parenthesis of a result list. Its closing parenthesis then ends the signature.",
+			"patterns": [
+				{
 					"begin": "\\(",
 					"beginCaptures": {
 						"0": {
 							"name": "punctuation.definition.begin.bracket.round.xgo"
 						}
 					},
+					"end": "(\\))(?:[ \\t]*(\\())?",
+					"endCaptures": {
+						"1": {
+							"name": "punctuation.definition.end.bracket.round.xgo"
+						},
+						"2": {
+							"name": "punctuation.definition.begin.bracket.round.xgo"
+						}
+					},
+					"patterns": [
+						{
+							"include": "#signature_parameters"
+						}
+					]
+				},
+				{
+					"begin": "(?<=\\()",
 					"end": "\\)",
 					"endCaptures": {
 						"0": {
@@ -1348,15 +1454,43 @@
 					},
 					"patterns": [
 						{
-							"match": "\\?(?=[ \\t]*(?:[,)]|$))",
-							"name": "keyword.operator.optional-parameter.xgo"
-						},
-						{
-							"include": "#expressions"
+							"include": "#signature_parameters"
 						}
 					]
 				}
 			]
+		},
+		"signature_parameters": {
+			"patterns": [
+				{
+					"include": "#parameter_names"
+				},
+				{
+					"match": "\\?(?=[ \\t]*(?:[,)]|$))",
+					"name": "keyword.operator.optional-parameter.xgo"
+				},
+				{
+					"include": "#expressions"
+				}
+			]
+		},
+		"parameter_names": {
+			"comment": "A list of names needs a following type. A square bracket can start either a named array or an unnamed generic type.",
+			"match": "(?x) (?: ^ | (?<=[(,\\[]) ) (?<gap>(?:[\\t\\x20]|/\\*(?:[^*]|\\*(?!/))*\\*/)*) (?: [\\p{L}_][\\p{L}\\p{Nd}_]* \\g<gap> , \\g<gap> )* (?! (?:chan|func|interface|map|struct)\\b ) [\\p{L}_][\\p{L}\\p{Nd}_]*+ (?= \\g<gap> (?: [\\p{L}_*(~] | \\.\\.\\. | <- | (?<bracket> \\[ (?: [^\\[\\]\"'`/]++ | \"(?:\\\\.|[^\"\\\\])*\" | '(?:\\\\.|[^'\\\\])*' | `[^`]*` | /\\*(?:[^*]|\\*(?!/))*\\*/ | /(?!\\*) | \\g<bracket> )* \\] ) \\g<gap> (?: [\\p{L}_*(\\[] | <- ) ) )",
+			"captures": {
+				"0": {
+					"patterns": [
+						{ "include": "#comments" },
+						{
+							"match": "[\\p{L}_][\\p{L}\\p{Nd}_]*",
+							"name": "variable.parameter.xgo"
+						},
+						{
+							"include": "#delimiters"
+						}
+					]
+				}
+			}
 		},
 		"suffixed_number": {
 			"comment": "Keep the numeric prefix atomic so a hex digit or exponent cannot become a unit. The Go grammar highlights the captured digits.",
@@ -1425,6 +1559,7 @@
 				}
 			},
 			"patterns": [
+				{ "include": "#parameter_names" },
 				{
 					"match": "\\|(?![|=])",
 					"name": "keyword.operator.type-union.xgo"
