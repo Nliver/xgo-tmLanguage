@@ -704,29 +704,7 @@
 					}
 				},
 				{
-					"comment": "The name list ends before the type. XGo static declarations can qualify a member with its type name.",
-					"match": "(?:\\G|^|(?<=[(;]))[ \\t]*(?<names>(?<name>[\\p{L}\\p{Nd}_]+(?:[ \\t]*\\.[ \\t]*[\\p{L}\\p{Nd}_]+)?)(?:[ \\t]*,[ \\t]*\\g<name>)*)",
-					"captures": {
-						"1": {
-							"patterns": [
-								{
-									"match": "\\d\\w*",
-									"name": "invalid.illegal.identifier.xgo"
-								},
-								{
-									"match": "[\\p{L}_][\\p{L}\\p{Nd}_]*(?=[ \\t]*\\.)",
-									"name": "entity.name.type.xgo"
-								},
-								{
-									"match": "[\\p{L}_][\\p{L}\\p{Nd}_]*",
-									"name": "variable.other.declaration.xgo"
-								},
-								{
-									"include": "#delimiters"
-								}
-							]
-						}
-					}
+					"include": "#variable_names"
 				},
 				{
 					"begin": "\\(",
@@ -743,15 +721,53 @@
 					},
 					"patterns": [
 						{
-							"include": "#expression_syntax"
+							"comment": "An initializer continues across newlines after an assignment or binary operator.",
+							"begin": "(?==)",
+							"end": "(?=[;)]|//|#|/\\*(?!.*?\\*/)|$)",
+							"patterns": [
+								{ "include": "#variable_continuation" },
+								{ "include": "#expressions" }
+							]
 						},
 						{
-							"include": "#variables"
+							"begin": "(?=[\\p{L}\\p{Nd}_])",
+							"end": "(?=[,=;)]|//|#|/\\*(?!.*?\\*/)|$)",
+							"patterns": [
+								{ "include": "#variable_names" },
+								{ "include": "#variable_continuation" },
+								{ "include": "#type_bodies" },
+								{ "include": "#function_declaration" },
+								{ "include": "#keywords" },
+								{ "include": "#storage_types" },
+								{ "include": "#identifier" },
+								{ "include": "#expressions" }
+							]
 						},
-						{ "include": "#identifier" }
+						{ "include": "#expressions" }
 					]
 				}
 			]
+		},
+		"variable_names": {
+			"comment": "Only the start of a variable specification can declare names. A static member can be qualified by its type.",
+			"match": "\\G[ \\t]*(?<name>[\\p{L}\\p{Nd}_]+(?:[ \\t]*\\.[ \\t]*[\\p{L}\\p{Nd}_]+)?)(?:[ \\t]*,[ \\t]*\\g<name>)*",
+			"captures": {
+				"0": {
+					"patterns": [
+						{ "match": "\\d\\w*", "name": "invalid.illegal.identifier.xgo" },
+						{ "match": "[\\p{L}_][\\p{L}\\p{Nd}_]*(?=[ \\t]*\\.)", "name": "entity.name.type.xgo" },
+						{ "match": "[\\p{L}_][\\p{L}\\p{Nd}_]*", "name": "variable.other.declaration.xgo" },
+						{ "include": "#delimiters" }
+					]
+				}
+			}
+		},
+		"variable_continuation": {
+			"comment": "Operators and type keywords need another token. Skip intervening comments and newlines before resuming the type or expression.",
+			"begin": "(?:\\b(?:chan|func|interface|map|struct)\\b|!=|\\?:|&&|\\|\\||<<|>>|&\\^|<-|->|<>|=>|[<>=]=?|[.+*/%&|^,@$~\\-])(?=[ \\t]*(?:/[/*]|#|$))",
+			"beginCaptures": { "0": { "patterns": [{ "include": "#expressions" }] } },
+			"end": "(?=[^ \\t\\r\\n#])(?!/[/*])",
+			"patterns": [{ "include": "#comments" }]
 		},
 		"numeric_literals": {
 			"match": "(?<!\\w)\\.?\\d(?:(?:[0-9a-zA-Z_\\.])|(?<=[eEpP])[+-])*",
@@ -1429,12 +1445,15 @@
 							"name": "punctuation.definition.begin.bracket.round.xgo"
 						}
 					},
-					"end": "(\\))(?:[ \\t]*(\\())?",
+					"end": "(\\))(?:((?:[ \\t]|/\\*(?:[^*]|\\*(?!/))*\\*/)*)(\\())?",
 					"endCaptures": {
 						"1": {
 							"name": "punctuation.definition.end.bracket.round.xgo"
 						},
 						"2": {
+							"patterns": [{ "include": "#comments" }]
+						},
+						"3": {
 							"name": "punctuation.definition.begin.bracket.round.xgo"
 						}
 					},

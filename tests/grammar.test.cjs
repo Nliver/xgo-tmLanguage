@@ -338,6 +338,20 @@ test('recognizes declarations in interface methods and overloaded operator signa
   assert.deepEqual(parameters('func -(a foo) (ret foo) {}'), ['a', 'ret']);
 });
 
+test('keeps named results in the signature across same-line block comments', () => {
+  for (const source of [
+    'func F(x int) /* note */ (n int) { return x }',
+    'type I interface { F(x int)/* ) */ /* note */(n int) }',
+  ]) {
+    const tokens = tokenize(source);
+    assert.deepEqual(tokens.filter(t => t.scopes.includes('variable.parameter.xgo')).map(t => t.text),
+      ['x', 'n'], source);
+    expectToken(tokens, ' note ', 'comment.block.xgo');
+  }
+  const separate = 'type F func(x int) /* line\n break */ (value * scale)';
+  assert.deepEqual(parameters(separate), ['x']);
+});
+
 test('recognizes qualified static method declarations and preserves method calls', () => {
   const source = 'func T.foo(a, b int) string {}\nT.foo(a, b * scale)';
   assert.deepEqual(parameters(source), ['a', 'b']);
@@ -426,4 +440,35 @@ test('keeps variable names whole before array and tuple types and in static memb
   }
   const grouped = tokenize('var (\n  total = value + offset\n)');
   for (const name of ['value', 'offset']) expectToken(grouped, name, 'meta.identifier.xgo');
+});
+
+test('tokenizes continued initializers inside a variable group', () => {
+  const tokens = tokenize([
+    'var (',
+    '  timeout =',
+    '',
+    '    250ms',
+    '  Err = // reason',
+    '    errors.New("failed")',
+    '  total = base +',
+    '    /* extra */ offset',
+    '  first, second T = left,',
+    '    right',
+    '  Retries int = 2; attempts []Count = counts',
+    '  next string',
+    ')',
+    'after = next',
+  ].join('\n'));
+  expectToken(tokens, '250', 'constant.numeric.decimal.xgo');
+  expectToken(tokens, 'ms', 'keyword.other.unit.xgo');
+  expectToken(tokens, 'errors', 'meta.identifier.xgo');
+  expectToken(tokens, 'New', 'support.function.xgo');
+  expectToken(tokens, 'offset', 'meta.identifier.xgo');
+  expectToken(tokens, 'right', 'meta.identifier.xgo');
+  expectToken(tokens, 'T', 'meta.identifier.xgo');
+  expectToken(tokens, 'int', 'storage.type.numeric.xgo');
+  expectToken(tokens, 'Count', 'meta.identifier.xgo');
+  expectToken(tokens, 'next', 'variable.other.declaration.xgo');
+  expectToken(tokens, ')', 'punctuation.definition.variables.end.bracket.round.xgo');
+  expectToken(tokens, 'after', 'variable.other.assignment.xgo');
 });
