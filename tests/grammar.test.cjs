@@ -308,3 +308,167 @@ test('distinguishes array length arithmetic from generic type constraints', () =
     expectToken(tokenize('type Set[T ' + constraint + '] struct{}'), '|', 'keyword.operator.type-union.xgo');
   }
 });
+
+function parameters(source) {
+  return tokenize(source)
+    .filter(token => token.scopes.includes('variable.parameter.xgo'))
+    .map(token => token.text);
+}
+
+test('scopes generic, grouped, optional and variadic function parameters and named results', () => {
+  const source = 'func F[T any](a, b T, cfg Config?, rest ...T) (n int, err error) {}';
+  assert.deepEqual(parameters(source), ['T', 'a', 'b', 'cfg', 'rest', 'n', 'err']);
+  assert.deepEqual(parameters('type Pair[A, B any] struct { Left A; Right B }'), ['A', 'B']);
+  assert.deepEqual(parameters('type Mask [a | b]byte'), []);
+  assert.deepEqual(parameters('func F(x /* type */ int, cb func(/* in */ y U), data [dims[i]]byte) {}'),
+    ['x', 'cb', 'y', 'data']);
+});
+
+test('scopes named method receivers and nested function signatures', () => {
+  const source = 'func (r *Box[T]) F(\n  cb func(x int) (n int),\n  输入 []T,\n) {}';
+  assert.deepEqual(parameters(source), ['r', 'cb', 'x', 'n', '输入']);
+  assert.deepEqual(parameters('func (*Box[T]) F(value T) {}'), ['value']);
+  assert.deepEqual(parameters('func F(cb func()) (result T) {}'), ['cb', 'result']);
+});
+
+test('recognizes declarations in interface methods and overloaded operator signatures', () => {
+  assert.deepEqual(parameters('type I interface { Read(buf []byte) (n int, err error) }'),
+    ['buf', 'n', 'err']);
+  assert.deepEqual(parameters('func (a foo) -> (b foo) (ret foo) {}'), ['a', 'b', 'ret']);
+  assert.deepEqual(parameters('func -(a foo) (ret foo) {}'), ['a', 'ret']);
+});
+
+test('keeps named results in the signature across same-line block comments', () => {
+  for (const source of [
+    'func F(x int) /* note */ (n int) { return x }',
+    'type I interface { F(x int)/* ) */ /* note */(n int) }',
+  ]) {
+    const tokens = tokenize(source);
+    assert.deepEqual(tokens.filter(t => t.scopes.includes('variable.parameter.xgo')).map(t => t.text),
+      ['x', 'n'], source);
+    expectToken(tokens, ' note ', 'comment.block.xgo');
+  }
+  const separate = 'type F func(x int) /* line\n break */ (value * scale)';
+  assert.deepEqual(parameters(separate), ['x']);
+});
+
+test('recognizes qualified static method declarations and preserves method calls', () => {
+  const source = 'func T.foo(a, b int) string {}\nT.foo(a, b * scale)';
+  assert.deepEqual(parameters(source), ['a', 'b']);
+  const names = tokenize(source).filter(t => t.text === 'foo');
+  assert.deepEqual(names.map(t => t.scopes.at(-1)), ['entity.name.function.xgo', 'support.function.xgo']);
+});
+
+test('keeps unnamed types, selectors, type arguments and call operands outside parameter scopes', () => {
+  assert.deepEqual(parameters('func f(T, chan<- U, func(x int) error) {}'), ['x']);
+  for (const source of [
+    'func f(T, pkg.Type, Box [T], chan T, <-chan U, map[string]T, func(U)) {}',
+    'type I interface { pkg.Embedded[T]; ~func(T) }',
+    'f(a, b * c); f[T](a, b * c)',
+    'convert := func(int) (int)(a * b)',
+  ]) {
+    assert.deepEqual(parameters(source), [], source);
+  }
+});
+
+test('keeps result types and subsequent statements out of method declarations', () => {
+  for (const result of ['Box[T]', '*[N]int', 'func(value T)', 'chan (T)']) {
+    const tokens = tokenize('type F func() ' + result + '\necho "done"');
+    assert.ok(!tokens.some(t => t.scopes.includes('entity.name.function.xgo')), result);
+    assert.ok(tokens.some(t => t.text === 'echo' && t.scopes.includes('support.function.builtin.xgo')), result);
+  }
+});
+
+function expectFields(source, names) {
+  const fields = tokenize(source).filter(token => token.scopes.includes('variable.other.property.xgo'));
+  assert.deepEqual(fields.map(token => token.text), names, source);
+}
+
+test('marks field names in inline, grouped and nested struct declarations', () => {
+  expectFields('type Point struct { X, Y int; Meta struct { 色 string }; Tail *pkg.Item }',
+    ['X', 'Y', 'Meta', '色', 'Tail']);
+  expectFields('type S struct {\n  X, // coordinates\n  Y float64 `json:"value"`\n  /* label */ Name /* type */ string\n}',
+    ['X', 'Y', 'Name']);
+});
+
+test('distinguishes named fields from embedded and instantiated types', () => {
+  expectFields('type S struct { T; *pkg.Item; pkg.Other; Box [T]; Name pkg.T; Args []Box[T]; Data [size[N]+1]byte }',
+    ['Name', 'Args', 'Data']);
+  expectFields('type S struct { pkg.Pair[A, B] `json:"pair"`; Tagged int "tag" }', ['Tagged']);
+});
+
+test('keeps function parameters, channel elements and array lengths out of the field list', () => {
+  expectFields('type S struct {\n  Fn func(\n    arg int,\n  ) (answer string)\n  In <-chan chan Message\n  Buffer [max(width, height)]byte\n}\nvar value = S{Buffer: buf}',
+    ['Fn', 'In', 'Buffer']);
+  expectFields('type S struct { A int /* line\n */ B chan\n chan int; C [len("]")]byte }', ['A', 'B', 'C']);
+});
+
+test('identifies named types in assertions and resumes the surrounding expression', () => {
+  const tokens = tokenize('e := parser.parseExpr("10 + 3.2")!.(*ast.BinaryExpr)\n' +
+    'x := e.(节点).Value\ny := e.(\n /* token */ *pkg.\n Token)\nz := e.([width]Element)');
+  const names = scope => tokens.filter(token => token.scopes.includes(scope)).map(token => token.text);
+  assert.deepEqual(names('entity.name.type.xgo'), ['BinaryExpr', '节点', 'Token', 'Element']);
+  assert.deepEqual(names('entity.name.package.xgo'), ['ast', 'pkg']);
+  assert.deepEqual(names('keyword.operator.error-wrap.xgo'), ['!']);
+});
+
+test('preserves built-in and type-switch scopes inside assertions', () => {
+  const tokens = tokenize('n := x.(float64)\nswitch v := x.(type) {}');
+  assert.ok(tokens.some(t => t.text === 'float64' && t.scopes.includes('storage.type.numeric.xgo')));
+  assert.ok(tokens.some(t => t.text === 'type' && t.scopes.includes('keyword.type.xgo')));
+});
+
+test('separates bare identifiers from whitespace without guessing which names are commands', () => {
+  const tokens = tokenize('led := machine.LED\n' +
+    '  return items[起点 : last] + 偏移\n' +
+    '  led.configure {Mode: machine.PinOutput}');
+  const names = tokens.filter(t => t.scopes.includes('meta.identifier.xgo')).map(t => t.text);
+  assert.deepEqual(names, ['machine', 'LED', 'items', '起点', 'last', '偏移', 'Mode', 'machine', 'PinOutput']);
+  expectToken(tokens, 'configure', 'support.function.command.xgo');
+});
+
+test('keeps variable names whole before array and tuple types and in static member declarations', () => {
+  for (const [source, names] of [
+    ['var board [HEIGHT][WIDTH]Color', ['board']],
+    ['var pairs [](string, int)', ['pairs']],
+    ['var Rect.count, other int', ['count', 'other']],
+    ['var (\n  board [WIDTH]Color\n  item Thing\n)', ['board', 'item']],
+  ]) {
+    const tokens = tokenize(source);
+    assert.deepEqual(tokens.filter(t => t.scopes.includes('variable.other.declaration.xgo')).map(t => t.text), names);
+    if (source.includes('Rect.')) expectToken(tokens, 'Rect', 'entity.name.type.xgo');
+  }
+  const grouped = tokenize('var (\n  total = value + offset\n)');
+  for (const name of ['value', 'offset']) expectToken(grouped, name, 'meta.identifier.xgo');
+});
+
+test('tokenizes continued initializers inside a variable group', () => {
+  const tokens = tokenize([
+    'var (',
+    '  timeout =',
+    '',
+    '    250ms',
+    '  Err = // reason',
+    '    errors.New("failed")',
+    '  total = base +',
+    '    /* extra */ offset',
+    '  first, second T = left,',
+    '    right',
+    '  Retries int = 2; attempts []Count = counts',
+    '  next string',
+    ')',
+    'after = next',
+  ].join('\n'));
+  expectToken(tokens, '250', 'constant.numeric.decimal.xgo');
+  expectToken(tokens, 'ms', 'keyword.other.unit.xgo');
+  expectToken(tokens, 'errors', 'meta.identifier.xgo');
+  expectToken(tokens, 'New', 'support.function.xgo');
+  expectToken(tokens, 'offset', 'meta.identifier.xgo');
+  expectToken(tokens, 'right', 'meta.identifier.xgo');
+  expectToken(tokens, 'T', 'meta.identifier.xgo');
+  expectToken(tokens, 'int', 'storage.type.numeric.xgo');
+  expectToken(tokens, 'Count', 'meta.identifier.xgo');
+  expectToken(tokens, 'next', 'variable.other.declaration.xgo');
+  expectToken(tokens, ')', 'punctuation.definition.variables.end.bracket.round.xgo');
+  expectToken(tokens, 'after', 'variable.other.assignment.xgo');
+});
